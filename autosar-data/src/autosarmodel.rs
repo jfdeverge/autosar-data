@@ -2671,6 +2671,54 @@ mod test {
         assert_eq!(model_a_txt, model_b_txt);
     }
 
+    // The pruned walk in `remove_from_file` skips any subtree whose root carries an explicit
+    // membership without the removed file. This pins the two shapes that make that sound: a
+    // descendant restricted to the SURVIVING file must keep its element, and a descendant
+    // carrying only the REMOVED file must lose it (not be skipped as if it were absent).
+    #[test]
+    fn remove_file_prunes_only_subtrees_without_the_file() {
+        const FILEBUF_A: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<AUTOSAR xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://autosar.org/schema/r4.0" xsi:schemaLocation="http://autosar.org/schema/r4.0 AUTOSAR_00050.xsd">
+    <AR-PACKAGES>
+        <AR-PACKAGE>
+            <SHORT-NAME>Pkg</SHORT-NAME>
+            <ELEMENTS>
+                <DATA-CONSTR><SHORT-NAME>KeptInA</SHORT-NAME></DATA-CONSTR>
+                <DATA-CONSTR><SHORT-NAME>Shared</SHORT-NAME></DATA-CONSTR>
+            </ELEMENTS>
+        </AR-PACKAGE>
+    </AR-PACKAGES>
+</AUTOSAR>"#;
+        const FILEBUF_B: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<AUTOSAR xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://autosar.org/schema/r4.0" xsi:schemaLocation="http://autosar.org/schema/r4.0 AUTOSAR_00050.xsd">
+    <AR-PACKAGES>
+        <AR-PACKAGE>
+            <SHORT-NAME>Pkg</SHORT-NAME>
+            <ELEMENTS>
+                <DATA-CONSTR><SHORT-NAME>OnlyInB</SHORT-NAME></DATA-CONSTR>
+                <DATA-CONSTR><SHORT-NAME>Shared</SHORT-NAME></DATA-CONSTR>
+            </ELEMENTS>
+        </AR-PACKAGE>
+    </AR-PACKAGES>
+</AUTOSAR>"#;
+        let model = AutosarModel::new();
+        model.load_buffer(FILEBUF_A.as_bytes(), "a", true).unwrap();
+        let (file_b, _) = model.load_buffer(FILEBUF_B.as_bytes(), "b", true).unwrap();
+
+        // `OnlyInB` carries an explicit {b} membership nested under a package that carries
+        // {a, b}; pruning must not treat the package as skippable, and must still drop only
+        // the element that loses its last file.
+        model.remove_file(&file_b);
+        assert!(model.get_element_by_path("/Pkg/OnlyInB").is_none());
+        assert!(model.get_element_by_path("/Pkg/Shared").is_some());
+        assert!(model.get_element_by_path("/Pkg/KeptInA").is_some());
+
+        // `model.get_element_by_path` reads the path index, which `remove_from_file` maintains
+        // in the same walk; a stale entry here means the prune left membership behind.
+        let serialized = model.root_element().serialize();
+        assert!(!serialized.contains("OnlyInB"), "removed file's element survived the prune");
+    }
+
     #[test]
     fn remove_file() {
         const FILEBUF: &str = r#"<?xml version="1.0" encoding="utf-8"?>

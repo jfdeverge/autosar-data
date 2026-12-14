@@ -2609,8 +2609,40 @@ impl Element {
                     self.0.write().set_file_membership(restricted_fileset);
 
                     // update all sub elements with non-default file_membership
+                    //
+                    // The walk prunes every subtree that is not part of `file`: a child's
+                    // membership is always a subset of its parent's (`set_file_membership`),
+                    // so an element missing `file` cannot have a descendant carrying it. On a
+                    // merged model this is what keeps the operation proportional to the
+                    // file's own content instead of to the whole model - after `pack_files`
+                    // moved a source's elements into the destination, those subtrees are
+                    // skipped wholesale instead of being visited once per removed file.
                     let mut to_delete = Vec::new();
-                    for (_, subelem) in self.elements_dfs() {
+                    let mut iter = self.elements_dfs_with_max_depth(0);
+                    let mut next_element = iter.next();
+                    while let Some((depth, subelem)) = next_element {
+                        // `self` comes first and was already restricted above, so the file
+                        // test would prune the entire walk if it were applied at depth 0.
+                        if depth > 0 && !subelem.is_in_file_cheap(&weak_file) {
+                            // neither this element nor anything below it can mention `file`
+                            debug_assert!(
+                                {
+                                    // Verify the documented subset invariant that makes the
+                                    // prune exact: no descendant may still carry the file.
+                                    let mut probe = subelem.elements_dfs();
+                                    probe.next();
+                                    probe.all(|(_, d)| !d
+                                        .0
+                                        .read()
+                                        .file_membership
+                                        .as_ref()
+                                        .is_some_and(|files| files.contains(&weak_file)))
+                                },
+                                "pruned subtree still carries the removed file"
+                            );
+                            next_element = iter.next_sibling();
+                            continue;
+                        }
                         // only need to care about those where file_membership is not empty. All other inherit from their parent
                         if subelem.0.read().file_membership.is_some() {
                             subelem.0.write().remove_file_membership(&weak_file);
@@ -2620,6 +2652,7 @@ impl Element {
                                 to_delete.push(subelem);
                             }
                         }
+                        next_element = iter.next();
                     }
                     // delete elements that are no longer in any file
                     for delete_elem in to_delete {
