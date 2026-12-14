@@ -75,6 +75,38 @@ impl ArxmlFile {
         }
     }
 
+    /// Set the [`AutosarVersion`] of the file **without** checking the data for compatibility
+    ///
+    /// [`set_version`](Self::set_version) validates every element and attribute of the file against
+    /// the target version, which is a full traversal of the model. When the check passes its only
+    /// effect is to store `new_ver`, so a caller that has already established compatibility pays
+    /// for a whole-model walk to be told what it knows - and the cost grows with the model rather
+    /// than with the change.
+    ///
+    /// This stores `new_ver` unconditionally: exactly the state `set_version` produces when its
+    /// check passes. It performs no safety check and cannot fail, so if the data is *not*
+    /// compatible with `new_ver` the file will afterwards hold data that is invalid for the
+    /// version it claims. The version is not merely a move gate - [`serialize`](Self::serialize)
+    /// emits it as the document's `xsi:schemaLocation` - so an unchecked, incompatible version
+    /// reaches the output. Only use this where the caller has established compatibility; ask
+    /// [`check_version_compatibility`](Self::check_version_compatibility) first when in doubt.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// # use autosar_data::*;
+    /// # let model = AutosarModel::new();
+    /// # let file = model.create_file("test", AutosarVersion::Autosar_00050).unwrap();
+    /// // only lift the version once the data is known to be compatible with it
+    /// if file.check_version_compatibility(AutosarVersion::Autosar_00051).0.is_empty() {
+    ///     file.set_version_unchecked(AutosarVersion::Autosar_00051);
+    /// }
+    /// assert_eq!(file.version(), AutosarVersion::Autosar_00051);
+    /// ```
+    pub fn set_version_unchecked(&self, new_ver: AutosarVersion) {
+        self.0.write().version = new_ver;
+    }
+
     /// Check if the elements and attributes in this file are compatible with some `target_version`
     ///
     /// All elements and their attributes will be evaluated against the target version according to the specification.
